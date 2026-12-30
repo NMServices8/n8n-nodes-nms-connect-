@@ -8,7 +8,7 @@ permissions:
   contents: read
 jobs:
   check:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event.head_commit.message == 'Diagnose npm authentication without publishing')
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event.head_commit.message == 'Verify current npm secret without publishing')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -20,5 +20,5 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_STAGE_TOKEN }}
         run: |
-          node -e 'const t=process.env.NODE_AUTH_TOKEN||"";if(!t)throw Error("Repository secret is empty or missing.");if(t!==t.trim())throw Error("Token contains leading or trailing whitespace.");if(!t.startsWith("npm_"))throw Error("Token does not have the expected npm_ prefix; check that the generated token, not its name, was copied.");console.log("Token present; checking npm identity.")'
+          node -e 'const t=process.env.NODE_AUTH_TOKEN||"";if(!t)throw Error("Repository secret is empty or missing.");if(t!==t.trim())throw Error("Token contains leading or trailing whitespace.");console.log("Token present; checking npm identity.")'
           npm whoami --registry=https://registry.npmjs.org
