@@ -1,12 +1,15 @@
 name: Stage first npm release
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/stage-first-release.yml']
 permissions:
   contents: read
   id-token: write
 jobs:
   stage:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event.head_commit.message == 'Stage NMS Connect v0.2.0 for maintainer review')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
