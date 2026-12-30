@@ -2,7 +2,7 @@
   "name": "n8n-nodes-nms-connect",
   "version": "0.2.0",
   "description": "NMS Connect API community node for operation event tracking",
-  "private": true,
+  "private": false,
   "license": "MIT",
   "homepage": "https://nms-connect-api.berry-owl-2690.chatgpt.site/",
   "keywords": [
