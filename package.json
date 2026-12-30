@@ -1,0 +1,56 @@
+{
+  "name": "n8n-nodes-nms-connect",
+  "version": "0.2.0",
+  "description": "NMS Connect API community node for operation event tracking",
+  "private": true,
+  "license": "MIT",
+  "homepage": "https://nms-connect-api.berry-owl-2690.chatgpt.site/",
+  "keywords": [
+    "n8n-community-node-package",
+    "nms-connect",
+    "logistics",
+    "event-tracing"
+  ],
+  "author": {
+    "name": "New Millennium Services SAS",
+    "email": "nmscorporativo@gmail.com"
+  },
+  "scripts": {
+    "build": "n8n-node build",
+    "lint": "n8n-node lint",
+    "lint:fix": "n8n-node lint --fix",
+    "dev": "n8n-node dev",
+    "test": "node --test test/*.test.cjs"
+  },
+  "files": [
+    "dist",
+    "workflows",
+    "README.md"
+  ],
+  "n8n": {
+    "n8nNodesApiVersion": 1,
+    "strict": true,
+    "credentials": [
+      "dist/credentials/NmsConnectApi.credentials.js"
+    ],
+    "nodes": [
+      "dist/nodes/NmsConnect/NmsConnect.node.js"
+    ]
+  },
+  "devDependencies": {
+    "@n8n/node-cli": "1.7.4",
+    "eslint": "9.32.0",
+    "prettier": "3.6.2",
+    "typescript": "5.9.2"
+  },
+  "peerDependencies": {
+    "n8n-workflow": "*"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/NMServices8/n8n-nodes-nms-connect-.git"
+  },
+  "bugs": {
+    "url": "https://github.com/NMServices8/n8n-nodes-nms-connect-/issues"
+  }
+}

@@ -1,0 +1,90 @@
+{
+  "name": "NMS Connect - Synthetic event pilot",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "c15078e1-a820-40d1-ae0f-e4be3d10c010",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://nms-connect-api.berry-owl-2690.chatgpt.site/v1/events",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Idempotency-Key",
+              "value": "demo-order-001"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\"source\":\"n8n.demo\",\"type\":\"delivery.created\",\"reference\":\"SYNTHETIC-001\",\"payload\":{\"test\":true}}",
+        "options": {}
+      },
+      "id": "c15078e1-a820-40d1-ae0f-e4be3d10c011",
+      "name": "Register Synthetic Event",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        250,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "url": "=https://nms-connect-api.berry-owl-2690.chatgpt.site/v1/operations/{{$json.event.operation_id}}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {}
+      },
+      "id": "c15078e1-a820-40d1-ae0f-e4be3d10c012",
+      "name": "Read Operation",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        510,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Register Synthetic Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Register Synthetic Event": {
+      "main": [
+        [
+          {
+            "node": "Read Operation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}
