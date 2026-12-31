@@ -1,0 +1,78 @@
+{
+  "name": "NMS Connect - Manual preventive priority scan (configure credential)",
+  "nodes": [
+    {
+      "id": "ede35a73-00da-4178-aeb1-099ea80658e2",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "parameters": {},
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "id": "41971ec3-ee16-4748-a9ba-0260d3ece229",
+      "name": "List priority alerts",
+      "type": "n8n-nodes-nms-connect.nmsConnect",
+      "typeVersion": 1,
+      "parameters": {
+        "resource": "incident",
+        "operation": "alerts",
+        "targetMinutes": 60,
+        "warningMinutes": 15,
+        "priority": "all",
+        "alertSource": "",
+        "after": 0,
+        "limit": 50
+      },
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "id": "27e1a596-d825-4be5-9dc4-3eb89aa86247",
+      "name": "Prioritize current page",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const d=$input.first().json; if(!Array.isArray(d.items)||typeof d.has_more!=='boolean') throw Error('Invalid alert response'); const rank={critical:0,high:1,warning:2}; return [{json:{as_of:d.as_of,scope:d.scope,has_more:d.has_more,next_cursor:d.next_cursor,items:[...d.items].sort((a,b)=>rank[a.priority]-rank[b.priority]),notification_sent:false}}];"
+      },
+      "position": [
+        440,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "List priority alerts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "List priority alerts": {
+      "main": [
+        [
+          {
+            "node": "Prioritize current page",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

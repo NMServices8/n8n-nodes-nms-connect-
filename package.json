@@ -4,7 +4,7 @@
   "description": "NMS Connect API community node for operation event tracking",
   "private": false,
   "license": "MIT",
-  "homepage": "https://nms-connect-api.berry-owl-2690.chatgpt.site/",
+  "homepage": "https://nms-connect-staging.nmscorporativo.workers.dev/",
   "keywords": [
     "n8n-community-node-package",
     "nms-connect",
@@ -23,7 +23,8 @@
     "test": "node --test test/*.test.cjs"
   },
   "files": [
-    "dist",
+    "dist/credentials",
+    "dist/nodes",
     "workflows",
     "README.md"
   ],

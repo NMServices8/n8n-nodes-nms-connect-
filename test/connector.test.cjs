@@ -7,7 +7,7 @@ const {
 const {
   NmsConnectApi,
 } = require("../dist/credentials/NmsConnectApi.credentials.js");
-const base = "https://nms-connect-api.berry-owl-2690.chatgpt.site";
+const base = "https://nms-connect-staging.nmscorporativo.workers.dev";
 const id = "00000000-0000-4000-8000-000000000001";
 const input = {
   source: "demo",
@@ -39,6 +39,7 @@ test("all seven request paths and verbs", () => {
     list: ["GET", "/v1/events"],
     get: ["GET", "/v1/operations/" + id],
     history: ["GET", "/v1/operations/" + id + "/history"],
+    diagnose: ["GET", "/v1/operations/" + id + "/diagnosis"],
     transition: ["POST", "/v1/operations/" + id + "/transitions"],
     verify: ["POST", "/v1/events/" + id + "/verify"],
     usage: ["GET", "/v1/usage"],
@@ -142,6 +143,7 @@ test("strict types, identifiers, range, body and nesting checks match API contra
   bad("create", "payload", JSON.stringify({ data: "x".repeat(17000) }));
   bad("verify", "payload", undefined);
   bad("verify", "payload", { value: Infinity });
+  bad("verify", "payload", '{"value":1e999}');
   let nested = {};
   for (let i = 0; i < 13; i++) nested = { nested };
   bad("verify", "payload", nested);
@@ -249,4 +251,61 @@ test("field operations: reference search, incidents, metrics and retry identity"
       name === "retryOf" ? "bad" : getField(name),
     ),
   );
+});
+
+test("stalled report is tenant-authenticated, read-only and validates threshold", () => {
+  const params = { after: 0, limit: 25, idleMinutes: 60 };
+  const o = requestOptions("stalled", (key) => params[key]);
+  assert.equal(o.method, "GET");
+  assert.equal(o.url, base + "/v1/operations/stalled");
+  assert.deepEqual(o.qs, { after: 0, limit: 25, idle_minutes: 60 });
+  for (const idleMinutes of [0, 4, 10081, 1.5, NaN]) {
+    assert.throws(() =>
+      requestOptions("stalled", (key) => ({ ...params, idleMinutes })[key]),
+    );
+  }
+});
+
+test("performance report uses a read-only authenticated route and bounded target", () => {
+  const params = { ...input, day: "2026-12-31", targetMinutes: 60 };
+  const o = requestOptions("performance", (key) => params[key]);
+  assert.equal(o.method, "GET");
+  assert.equal(o.url, base + "/v1/metrics/performance");
+  assert.deepEqual(o.qs, { day: "2026-12-31", target_minutes: 60 });
+  for (const targetMinutes of [0, 10081, 5.5, "60"])
+    assert.throws(() =>
+      requestOptions(
+        "performance",
+        (key) => ({ ...params, targetMinutes })[key],
+      ),
+    );
+});
+
+test("priority alert route is read-only and validates source and thresholds", () => {
+  const params = {
+    ...input,
+    targetMinutes: 60,
+    warningMinutes: 15,
+    priority: "warning",
+    alertSource: "logistics",
+  };
+  const o = requestOptions("alerts", (key) => params[key]);
+  assert.equal(o.method, "GET");
+  assert.equal(o.url, base + "/v1/operations/alerts");
+  assert.deepEqual(o.qs, {
+    after: 0,
+    limit: 10,
+    target_minutes: 60,
+    warning_minutes: 15,
+    priority: "warning",
+    source: "logistics",
+  });
+  for (const invalid of [
+    { warningMinutes: 60 },
+    { priority: "unsafe" },
+    { alertSource: "bad source" },
+  ])
+    assert.throws(() =>
+      requestOptions("alerts", (key) => ({ ...params, ...invalid })[key]),
+    );
 });

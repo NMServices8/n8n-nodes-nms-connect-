@@ -9,7 +9,7 @@ import type {
   INodeType,
   INodeTypeDescription,
 } from "n8n-workflow";
-const BASE = "https://nms-connect-api.berry-owl-2690.chatgpt.site";
+const BASE = "https://nms-connect-staging.nmscorporativo.workers.dev";
 const fields = (...operations: string[]) => ({
   show: { operation: operations },
 });
@@ -296,12 +296,18 @@ export function requestOptions(
     case "list":
     case "search":
     case "incidents":
+    case "alerts":
+    case "stalled":
       o.url +=
         operation === "list"
           ? "/v1/events"
           : operation === "search"
             ? "/v1/operations"
-            : "/v1/incidents";
+            : operation === "stalled"
+              ? "/v1/operations/stalled"
+              : operation === "alerts"
+                ? "/v1/operations/alerts"
+                : "/v1/incidents";
       o.qs = {
         after: integer(
           get("after"),
@@ -314,9 +320,46 @@ export function requestOptions(
       };
       if (operation === "search")
         o.qs.reference = reference(get("reference"), fail);
+      if (operation === "stalled")
+        o.qs.idle_minutes = integer(
+          get("idleMinutes"),
+          "Idle minutes",
+          5,
+          10080,
+          fail,
+        );
+      if (operation === "alerts") {
+        const target = integer(
+          get("targetMinutes"),
+          "Target minutes",
+          5,
+          10080,
+          fail,
+        );
+        const warning = integer(
+          get("warningMinutes"),
+          "Warning minutes",
+          1,
+          target - 1,
+          fail,
+        );
+        const priority = String(get("priority"));
+        if (!["all", "critical", "high", "warning"].includes(String(priority)))
+          return fail("Invalid alert priority");
+        o.qs.target_minutes = target;
+        o.qs.warning_minutes = warning;
+        o.qs.priority = priority;
+        const source = get("alertSource");
+        if (source !== "" && source !== undefined)
+          o.qs.source = identifier(source, "Source", 80, fail);
+      }
       break;
     case "get":
       o.url += "/v1/operations/" + validId(get("operationId"), fail);
+      break;
+    case "diagnose":
+      o.url +=
+        "/v1/operations/" + validId(get("operationId"), fail) + "/diagnosis";
       break;
     case "history":
       o.url +=
@@ -363,8 +406,10 @@ export function requestOptions(
       o.url += "/v1/events/" + validId(get("eventId"), fail) + "/verify";
       o.body = { payload: parsePayload(get("payload"), fail) };
       break;
+    case "performance":
     case "metrics": {
-      o.url += "/v1/metrics";
+      o.url +=
+        operation === "performance" ? "/v1/metrics/performance" : "/v1/metrics";
       const day = get("day");
       if (day !== undefined && day !== "") {
         if (
@@ -375,6 +420,18 @@ export function requestOptions(
         )
           return fail("Use a valid UTC date (YYYY-MM-DD).");
         o.qs = { day };
+      }
+      if (operation === "performance") {
+        o.qs = {
+          ...o.qs,
+          target_minutes: integer(
+            get("targetMinutes"),
+            "Target minutes",
+            5,
+            10080,
+            fail,
+          ),
+        };
       }
       break;
     }
@@ -454,6 +511,11 @@ export class NmsConnect implements INodeType {
         options: [
           { name: "Get", value: "get", action: "Get an operation" },
           {
+            name: "Get Diagnosis",
+            value: "diagnose",
+            action: "Get operation diagnosis",
+          },
+          {
             name: "Get History",
             value: "history",
             action: "Get operation history",
@@ -488,6 +550,16 @@ export class NmsConnect implements INodeType {
         displayOptions: { show: { resource: ["incident"] } },
         options: [
           { name: "List", value: "incidents", action: "List incident events" },
+          {
+            name: "List Stalled Operations",
+            value: "stalled",
+            action: "List stalled operations",
+          },
+          {
+            name: "List Priority Alerts",
+            value: "alerts",
+            action: "List priority alerts",
+          },
         ],
       },
       {
@@ -503,15 +575,30 @@ export class NmsConnect implements INodeType {
             value: "metrics",
             action: "Get operational metrics",
           },
+          {
+            name: "Get Performance",
+            value: "performance",
+            action: "Get performance report",
+          },
         ],
       },
       str(
         "UTC Date",
         "day",
-        ["metrics"],
+        ["metrics", "performance"],
         "Date in YYYY-MM-DD format; leave blank for today in UTC",
         false,
       ),
+      {
+        displayName: "Target Minutes",
+        name: "targetMinutes",
+        type: "number",
+        default: 60,
+        required: true,
+        typeOptions: { minValue: 5, maxValue: 10080, numberPrecision: 0 },
+        displayOptions: fields("performance", "alerts"),
+        description: "Target duration for reported operation confirmation",
+      },
       str(
         "Business Key",
         "businessKey",
@@ -553,7 +640,7 @@ export class NmsConnect implements INodeType {
       str(
         "Operation ID",
         "operationId",
-        ["get", "history", "transition"],
+        ["get", "history", "transition", "diagnose"],
         "NMS operation UUID",
       ),
       str("Event ID", "eventId", ["verify"], "NMS event UUID"),
@@ -590,13 +677,60 @@ export class NmsConnect implements INodeType {
       ),
       jsonField(["create", "transition", "verify"]),
       {
+        displayName: "Idle Minutes",
+        name: "idleMinutes",
+        type: "number",
+        default: 60,
+        required: true,
+        typeOptions: { minValue: 5, maxValue: 10080, numberPrecision: 0 },
+        displayOptions: fields("stalled"),
+        description:
+          "Minutes since the last recorded update; restart at cursor zero for every new scan",
+      },
+      {
+        displayName: "Warning Minutes Before Target",
+        name: "warningMinutes",
+        type: "number",
+        default: 15,
+        required: true,
+        typeOptions: { minValue: 1, maxValue: 10079, numberPrecision: 0 },
+        displayOptions: fields("alerts"),
+      },
+      {
+        displayName: "Priority",
+        name: "priority",
+        type: "options",
+        default: "all",
+        required: true,
+        options: [
+          { name: "All", value: "all" },
+          { name: "Critical", value: "critical" },
+          { name: "High", value: "high" },
+          { name: "Warning", value: "warning" },
+        ],
+        displayOptions: fields("alerts"),
+      },
+      str(
+        "Source Filter",
+        "alertSource",
+        ["alerts"],
+        "Optional exact source identifier",
+        false,
+      ),
+      {
         displayName: "After Cursor",
         name: "after",
         type: "number",
         default: 0,
         required: true,
         typeOptions: { minValue: 0, numberPrecision: 0 },
-        displayOptions: fields("list", "search", "incidents"),
+        displayOptions: fields(
+          "list",
+          "search",
+          "incidents",
+          "stalled",
+          "alerts",
+        ),
         description: "Use next_cursor from the previous page",
       },
       {
@@ -606,7 +740,13 @@ export class NmsConnect implements INodeType {
         default: 50,
         description: "Max number of results to return",
         typeOptions: { minValue: 1, maxValue: 100, numberPrecision: 0 },
-        displayOptions: fields("list", "search", "incidents"),
+        displayOptions: fields(
+          "list",
+          "search",
+          "incidents",
+          "stalled",
+          "alerts",
+        ),
       },
     ],
   };
