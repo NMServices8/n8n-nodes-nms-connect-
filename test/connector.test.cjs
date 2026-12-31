@@ -163,3 +163,60 @@ test("HTTP errors redact remote secrets and preserve per-item error output", asy
   assert.doesNotMatch(result[0][0].json.error, /secret-token/);
   assert.deepEqual(result[0][0].pairedItem, { item: 0 });
 });
+
+test("safe actionable error codes distinguish conflicts, quota and uncertain writes", async () => {
+  const cases = [
+    [
+      409,
+      { error: { code: "idempotency_conflict", message: "secret!" } },
+      {},
+      "idempotency_conflict",
+      false,
+    ],
+    [
+      409,
+      { error: { code: "version_conflict" } },
+      {},
+      "version_conflict",
+      false,
+    ],
+    [
+      409,
+      { error: { code: "invalid_transition" } },
+      {},
+      "invalid_transition",
+      false,
+    ],
+    [409, { error: { code: "secret!" } }, {}, "conflict", false],
+    [
+      429,
+      { error: { code: "quota_exceeded" } },
+      { "retry-after": "120" },
+      "rate_or_quota_limited",
+      true,
+    ],
+    [503, {}, {}, "request_outcome_unknown", true],
+    [undefined, {}, {}, "request_outcome_unknown", true],
+  ];
+  for (const [status, data, headers, code, retryable] of cases) {
+    const ctx = {
+      getNode: () => node,
+      getInputData: () => [{ json: {} }],
+      getNodeParameter: (name) => (name === "operation" ? "usage" : get(name)),
+      helpers: {
+        async httpRequestWithAuthentication() {
+          throw Object.assign(Error("Bearer secret!"), {
+            statusCode: status,
+            response: { status, data, headers },
+          });
+        },
+      },
+      continueOnFail: () => true,
+    };
+    const row = (await new NmsConnect().execute.call(ctx))[0][0].json;
+    assert.equal(row.error_code, code);
+    assert.equal(row.retryable, retryable);
+    assert.doesNotMatch(JSON.stringify(row), /secret!/);
+    if (status === 429) assert.equal(row.retry_after_seconds, 120);
+  }
+});
