@@ -1,0 +1,160 @@
+{
+  "name": "NMS Connect - Synthetic incident digest (configure before enabling)",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 5
+            }
+          ]
+        }
+      },
+      "id": "4f9275c7-f5a5-4d78-86f8-3f34f5957448",
+      "name": "Every five minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const state=$getWorkflowStaticData('global');\nconst from='REPLACE_WITH_AUTHORIZED_SENDER';\nconst to='REPLACE_WITH_ALERT_RECIPIENT';\nif(!from.includes('@')||!to.includes('@')) throw new Error('Configure the authorized sender and recipient before activating this workflow.');\nreturn [{json:{after:Number.isSafeInteger(state.incidentCursor)?state.incidentCursor:0,from,to}}];"
+      },
+      "id": "241e260c-6b75-421e-9bfe-7acb73843ace",
+      "name": "Incident cursor and recipients",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "incident",
+        "operation": "incidents",
+        "after": "={{$json.after}}",
+        "limit": 50
+      },
+      "id": "3371e237-5045-4f30-8dc0-38c3c6025157",
+      "name": "List incident page",
+      "type": "n8n-nodes-nms-connect.nmsConnect",
+      "typeVersion": 1,
+      "position": [
+        480,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const page=$input.first().json;\nconst config=$('Incident cursor and recipients').first().json;\nif(!Array.isArray(page.items)||!Number.isSafeInteger(page.next_cursor)||page.next_cursor<config.after||(page.items.length>0&&page.next_cursor===config.after))throw new Error('Invalid incident response.');\nif(!page.items.length)return [];\nconst lines=page.items.map(v=>[v.reference,v.status,v.reason??'',v.event_id,v.received_at].join(' | '));\nreturn [{json:{from:config.from,to:config.to,next_cursor:page.next_cursor,subject:'NMS sandbox incidents '+(config.after+1)+'\u2013'+page.next_cursor,text:'Synthetic incident digest. Events may be repeated if delivery acknowledgement is lost. Deduplicate by event ID.\\n\\n'+lines.join('\\n')}}];"
+      },
+      "id": "49408dbd-855b-43c2-81be-fe0868c5dddb",
+      "name": "Prepare incident email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "={{$json.from}}",
+        "toEmail": "={{$json.to}}",
+        "subject": "={{$json.subject}}",
+        "emailFormat": "text",
+        "text": "={{$json.text}}",
+        "options": {}
+      },
+      "id": "b8b1ad2c-272a-4687-b5fd-817657a2b029",
+      "name": "Send incident digest",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        960,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const p=$('Prepare incident email').first().json;\nconst state=$getWorkflowStaticData('global');\nstate.incidentCursor=Math.max(state.incidentCursor??0,p.next_cursor);\nreturn [{json:{checkpoint:state.incidentCursor}}];"
+      },
+      "id": "d132c36f-227f-4b89-8111-d31deeb775e7",
+      "name": "Checkpoint after successful send",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Every five minutes": {
+      "main": [
+        [
+          {
+            "node": "Incident cursor and recipients",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Incident cursor and recipients": {
+      "main": [
+        [
+          {
+            "node": "List incident page",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "List incident page": {
+      "main": [
+        [
+          {
+            "node": "Prepare incident email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare incident email": {
+      "main": [
+        [
+          {
+            "node": "Send incident digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send incident digest": {
+      "main": [
+        [
+          {
+            "node": "Checkpoint after successful send",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

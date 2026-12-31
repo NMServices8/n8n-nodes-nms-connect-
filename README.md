@@ -9,13 +9,70 @@ New Millennium Services SAS (Colombia). Developer portal: https://nms-connect-ap
 4. Execute manually. It registers a synthetic event then reads its operation. Repeating uses the same idempotency key and returns the same logical event. Change the key only for NEW logical events.
 5. Pilot limit is 100 accepted events per UTC day. Use synthetic data only; do not use personal/payment/confidential data.
 
-## Native node (self-hosted test build)
-Package includes JavaScript node and credentials; no external dependencies. For a self-hosted developer installation, install the local npm tarball in the instance's custom node directory, then restart n8n. For example with a standard non-container user installation:
+## Native node (self-hosted pilot)
+The published package is available on [npm](https://www.npmjs.com/package/n8n-nodes-nms-connect). Install it through your self-hosted n8n community nodes settings, where permitted. It includes a JavaScript node and credentials, with no external runtime dependencies. For a self-hosted developer installation, install the local npm tarball in the instance's custom node directory, then restart n8n. For example with a standard non-container user installation:
 `mkdir -p ~/.n8n/custom; cd ~/.n8n/custom; npm install /absolute/path/n8n-nodes-nms-connect-0.2.0.tgz`.
 For Docker or a hosted instance, follow that instance's custom-node procedure. Select NMS Connect and NMS Connect API credentials. The node supports create/list/read/history/transition/verify/usage. It returns API JSON per input item. List is deliberately paginated; use next_cursor. Quota and retry are managed by the caller. The app records submitted states; it does not independently certify events.
 
-## Status
-Unit tests cover request creation, validation, credential metadata, and simulated n8n execution; no running n8n installation or live authenticated end-to-end test was available. Native node is not published to npm or verified by n8n. No commercial SLA, billing or scale validation. Do not use this pilot with live customer data. To distribute publicly, NMS must review licensing and publish with an authorized npm/GitHub account, pass n8n tooling/lint/verification, and test on current n8n. See https://n8n.io/contact/ and https://support.n8n.io/article/im-looking-for-a-partnership .
+## Operations
 
-## 0.2 release candidate
-TypeScript migration and guarded GitHub workflows are prepared. This connector is distributed under the MIT license. npm publication remains gated until publisher identity and verification checks are completed. The first npm release is staged from GitHub Actions and requires the maintainer's explicit 2FA approval before it becomes public. The direct-publish workflow is reserved for a configured trusted publisher. MIT applies only to this connector, not to the independent API service, backend or data. No backend source, database, or API credentials are included. The official CLI build and unit tests are validated locally. The MIT license has been included following owner approval. Actual n8n execution remains to be checked. The node is selectable as an AI tool when explicitly connected; configure restricted sandbox credentials and human approval for write operations.
+| Resource | Operation | Required input |
+| --- | --- | --- |
+| Event | Create | Source, event type, reference, stable idempotency key |
+| Event | List | Cursor and page limit (1–100) |
+| Event | Verify Payload | Event ID and original synthetic JSON |
+| Operation | Get | Operation ID |
+| Operation | Get History | Operation ID |
+| Operation | Transition | Operation ID, expected version, status, stable idempotency key; reason for failed or cancelled |
+| Usage | Get | No additional parameters |
+
+Use the same idempotency key and unchanged request when retrying a write. For a conflict, read the current operation version and reconcile the intended state before retrying. For quota limits, wait until the quota resets. Never put the API key in node parameters or workflow exports. Requests are limited to 16 KB including JSON metadata, and the node rejects invalid identifiers, unsupported status values, and invalid JSON before making a request. The audit candidate sanitizes network errors to avoid exposing remote error bodies.
+
+## Verification and release status
+
+The pilot package version 0.2.0 was published to npm on December 30, 2026. n8n's manual review did not approve this version because the API is still a pilot on a test host. Do not describe the package as a verified or official n8n integration. A production API endpoint on a domain accepted by n8n, a working user registration flow, and a new submission are required before verification can be reconsidered.
+
+This branch is an unpublished audit candidate. Its validation and error handling are covered by automated unit tests with simulated n8n execution. Full production end-to-end verification remains outstanding. The existing API remains synthetic-data-only: no commercial SLA or production scale claim is made.
+
+This connector is distributed under the MIT license. The independent API backend, database, and credentials are excluded. Publish future releases only through an authorized GitHub Actions workflow with npm provenance and maintainer approval. The node is selectable as an AI tool when explicitly connected; use restricted sandbox credentials and human approval for write operations.
+
+## Field workflow pattern: logistic dispatch
+
+Use an immutable external shipment identifier and an attempt identifier from your own system, with no personal data. For example, for fictional shipment `DEMO-001`, attempt `1`, store the key `dispatch:DEMO-001:1:create` permanently in the source record before calling Create. Store the returned operation ID, event ID and version. Do not generate a new key on a timeout or n8n execution retry. The reference is not a unique database key: different idempotency keys can create separate operations with the same reference.
+
+For a transition use a stable external event ID, such as `dispatch:DEMO-001:1:depart`, and the current version. Preserve the same key and unchanged payload when retrying an uncertain outcome; do not blindly retry a version conflict. If delivery fails, record a reason. A failed or cancelled operation is terminal in the pilot. For a new physical attempt, use a distinct attempt identifier and link it to the original shipment in your source system. The node does not invent or independently verify delivery evidence.
+
+When the n8n node is configured to continue on error, the output retains the `error` message and adds `error_code`, `retryable`, and, where available, `http_status` and `retry_after_seconds`. Route these through an IF or Switch node:
+
+| Error code | Action |
+| --- | --- |
+| `invalid_input`, `invalid_request` | Correct the source data before sending |
+| `idempotency_conflict` | Investigate the original request; do not reuse its key for changed content |
+| `version_conflict` | Get the current operation and reconcile before any new transition |
+| `invalid_transition` | Inspect the terminal or current state; no blind retry |
+| `authentication_failed`, `not_found` | Check credential, client and operation mapping |
+| `rate_or_quota_limited` | Wait for the reported retry interval if present; then retry unchanged |
+| `request_outcome_unknown` | Use bounded backoff and the original key and identical payload for writes |
+
+For reconciliation, use List with `next_cursor` until `has_more` is false; checkpoint the cursor only after the page is processed. Persist the original evidence in the source system securely if permitted. Verify compares the supplied JSON fingerprint to the stored fingerprint; it does not prove who created the evidence or that the physical delivery occurred. The pilot must use synthetic data only.
+
+### Local field exercise (2026-12-31)
+
+The audit candidate was exercised against the actual NMS API core with an isolated SQLite database and a simulated n8n authenticated HTTP helper. No customer data or production endpoints were used. Fourteen scenario checks passed: duplicate ingestion, changed request/key conflict, concurrent transitions, ordered history, fingerprint verification, tenant isolation, lost response recovery, failed delivery, mixed batch, pagination, quota accounting, quota exhaustion, peak quota boundary and actionable recovery codes. The peak exercise issued 120 concurrent requests to a tenant with a quota of 100: exactly 100 succeeded and 20 were rejected. This is a functional concurrency check, not a production capacity or latency benchmark. The test also confirmed that matching references with different keys create distinct operations. This limitation requires stable request keys and source-system mapping; preventing accidental business-level duplicates via an optional unique external identifier would require a separate API change. Full n8n runtime and production endpoint tests are still outstanding.
+
+## Field operations candidate (not available on the published pilot)
+
+The unpublished API candidate adds these opt-in operations. The existing published 0.2.0 host does not expose them until migration and deployment are approved.
+
+- **Create with Business Key:** use a stable commercial identifier, e.g. the shipment reference. Uniqueness is scoped to tenant and source. An existing matching key rejects a new root operation even if its idempotency key differs. Legacy operations without a business key are not retroactively deduplicated. Search and reconcile before opting in for existing references.
+- **Search by Reference:** exact reference match; returns the latest status per attempt. Its cursor is based on the creation sequence, not the last transition.
+- **New delivery attempt:** Create with Previous Operation ID links a new operation to a failed or cancelled attempt. Keep the same source, type and reference; omit Business Key to inherit it. One successor per previous attempt is allowed. A confirmed or pending operation cannot be retried as a new attempt.
+- **Incident List:** failed and cancelled events, ordered by event sequence. Checkpoint `next_cursor` only after processing.
+- **Report / Get Metrics:** UTC-day event counts, incident count and latest status counts of **all** operations. Daily flow counts and current state counts are different metrics.
+- **Dashboard:** private API candidate has a sandbox operations dashboard with exact-reference search, monitoring in an open browser tab and CSV export of loaded incident events. Its API key is not stored persistently.
+
+### Scheduled alert workflow (optional)
+Import `workflows/nms-incident-alerts.json` into an n8n instance with the candidate node installed and a compatible API. Configure the sandbox credential, authorized sender and recipient, and your existing SMTP credential. The inactive template polls one page every five minutes, sends a digest only when incidents exist, and checkpoints only after successful email delivery. It has not been run on a full n8n instance or against a mail server. The n8n static-data feature is experimental, persists only on successful active trigger executions, and can be unreliable at high frequency; use one nonoverlapping execution per workflow, a separate workflow per credential, and migrate to a durable n8n data table or external checkpoint store before production use. The email delivery is at least once: an ambiguous SMTP result can repeat a digest; use event IDs for reconciliation. No emails are sent by installing this workflow.
+
+### Extended field verification (0.3.0-alpha.1)
+The unpublished candidate passed 22 scenario checks with 200 connector-helper requests, including 25 simultaneous requests for one protected business key (exactly one created), 10 simultaneous requests to create a successor to a failed attempt (exactly one created), cross-tenant isolation, search cursor consistency, incident checkpoints, quota accounting and report reconciliation. A legacy migration test preserved the prior event, fingerprint, replay, quota, search and transition. A separate dashboard DOM simulation exercised authentication, search, metrics, incident polling and CSV export with formula protection. These are local tests of the real API core and SQLite; they are not a production benchmark or full n8n runtime verification. The browser rendering and email alert workflow delivery remain unverified.

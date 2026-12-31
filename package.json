@@ -1,6 +1,6 @@
 {
   "name": "n8n-nodes-nms-connect",
-  "version": "0.2.0",
+  "version": "0.3.0-alpha.1",
   "description": "NMS Connect API community node for operation event tracking",
   "private": false,
   "license": "MIT",
