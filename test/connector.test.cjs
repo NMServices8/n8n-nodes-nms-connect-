@@ -220,3 +220,33 @@ test("safe actionable error codes distinguish conflicts, quota and uncertain wri
     if (status === 429) assert.equal(row.retry_after_seconds, 120);
   }
 });
+
+test("field operations: reference search, incidents, metrics and retry identity", () => {
+  const p = { ...input, businessKey: "DEMO-1", retryOf: id, day: "2026-12-31" };
+  const getField = (name) => p[name];
+  assert.deepEqual(requestOptions("search", getField).qs, {
+    after: 0,
+    limit: 10,
+    reference: "TEST-1",
+  });
+  assert.equal(requestOptions("search", getField).url, base + "/v1/operations");
+  assert.equal(
+    requestOptions("incidents", getField).url,
+    base + "/v1/incidents",
+  );
+  assert.deepEqual(requestOptions("metrics", getField).qs, {
+    day: "2026-12-31",
+  });
+  assert.equal(requestOptions("create", getField).body.business_key, "DEMO-1");
+  assert.equal(requestOptions("create", getField).body.retry_of, id);
+  assert.throws(() =>
+    requestOptions("metrics", (name) =>
+      name === "day" ? "2026-02-30" : getField(name),
+    ),
+  );
+  assert.throws(() =>
+    requestOptions("create", (name) =>
+      name === "retryOf" ? "bad" : getField(name),
+    ),
+  );
+});
