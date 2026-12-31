@@ -146,6 +146,14 @@ const conflictMessages: Record<string, string> = {
     "NMS idempotency conflict. The key was already used for different content; reconcile the original request.",
   version_conflict:
     "NMS version conflict. Fetch the current operation, reconcile its state and version, then decide whether a new transition is needed.",
+  business_reference_conflict:
+    "NMS business reference already exists. Search for the reference and use the existing operation.",
+  retry_exists:
+    "NMS retry already exists for this operation. Search the reference to locate the new attempt.",
+  retry_invalid_state:
+    "NMS retry is only allowed for failed or cancelled operations.",
+  retry_reference_mismatch:
+    "NMS retry must preserve the source, type, reference and business key of the previous attempt.",
   invalid_transition:
     "NMS invalid transition. The operation may already be terminal; do not retry the same transition automatically.",
 };
@@ -277,9 +285,23 @@ export function requestOptions(
         reference: reference(get("reference"), fail),
         payload: parsePayload(get("payload"), fail),
       };
+      if (get("businessKey") !== undefined && get("businessKey") !== "")
+        (o.body as IDataObject).business_key = reference(
+          get("businessKey"),
+          fail,
+        );
+      if (get("retryOf") !== undefined && get("retryOf") !== "")
+        (o.body as IDataObject).retry_of = validId(get("retryOf"), fail);
       break;
     case "list":
-      o.url += "/v1/events";
+    case "search":
+    case "incidents":
+      o.url +=
+        operation === "list"
+          ? "/v1/events"
+          : operation === "search"
+            ? "/v1/operations"
+            : "/v1/incidents";
       o.qs = {
         after: integer(
           get("after"),
@@ -290,6 +312,8 @@ export function requestOptions(
         ),
         limit: integer(get("limit"), "Page limit", 1, 100, fail),
       };
+      if (operation === "search")
+        o.qs.reference = reference(get("reference"), fail);
       break;
     case "get":
       o.url += "/v1/operations/" + validId(get("operationId"), fail);
@@ -339,6 +363,21 @@ export function requestOptions(
       o.url += "/v1/events/" + validId(get("eventId"), fail) + "/verify";
       o.body = { payload: parsePayload(get("payload"), fail) };
       break;
+    case "metrics": {
+      o.url += "/v1/metrics";
+      const day = get("day");
+      if (day !== undefined && day !== "") {
+        if (
+          typeof day !== "string" ||
+          !/^\d{4}-\d{2}-\d{2}$/.test(day) ||
+          !Number.isFinite(Date.parse(day + "T00:00:00Z")) ||
+          new Date(day + "T00:00:00Z").toISOString().slice(0, 10) !== day
+        )
+          return fail("Use a valid UTC date (YYYY-MM-DD).");
+        o.qs = { day };
+      }
+      break;
+    }
     case "usage":
       o.url += "/v1/usage";
       break;
@@ -382,7 +421,9 @@ export class NmsConnect implements INodeType {
         default: "event",
         options: [
           { name: "Event", value: "event" },
+          { name: "Incident", value: "incident" },
           { name: "Operation", value: "operation" },
+          { name: "Report", value: "report" },
           { name: "Usage", value: "usage" },
         ],
       },
@@ -418,6 +459,11 @@ export class NmsConnect implements INodeType {
             action: "Get operation history",
           },
           {
+            name: "Search by Reference",
+            value: "search",
+            action: "Search operations by reference",
+          },
+          {
             name: "Transition",
             value: "transition",
             action: "Transition an operation",
@@ -433,6 +479,53 @@ export class NmsConnect implements INodeType {
         displayOptions: { show: { resource: ["usage"] } },
         options: [{ name: "Get", value: "usage", action: "Get daily usage" }],
       },
+      {
+        displayName: "Operation",
+        name: "operation",
+        type: "options",
+        default: "incidents",
+        noDataExpression: true,
+        displayOptions: { show: { resource: ["incident"] } },
+        options: [
+          { name: "List", value: "incidents", action: "List incident events" },
+        ],
+      },
+      {
+        displayName: "Operation",
+        name: "operation",
+        type: "options",
+        default: "metrics",
+        noDataExpression: true,
+        displayOptions: { show: { resource: ["report"] } },
+        options: [
+          {
+            name: "Get Metrics",
+            value: "metrics",
+            action: "Get operational metrics",
+          },
+        ],
+      },
+      str(
+        "UTC Date",
+        "day",
+        ["metrics"],
+        "Date in YYYY-MM-DD format; leave blank for today in UTC",
+        false,
+      ),
+      str(
+        "Business Key",
+        "businessKey",
+        ["create"],
+        "Optional stable unique business identifier within the source; use the same key for all attempts",
+        false,
+      ),
+      str(
+        "Previous Operation ID",
+        "retryOf",
+        ["create"],
+        "Optional UUID of a failed or cancelled operation for a new linked attempt",
+        false,
+      ),
       str(
         "Source",
         "source",
@@ -448,7 +541,7 @@ export class NmsConnect implements INodeType {
       str(
         "Reference",
         "reference",
-        ["create"],
+        ["create", "search"],
         "Synthetic external operation reference, no personal data",
       ),
       str(
@@ -503,7 +596,7 @@ export class NmsConnect implements INodeType {
         default: 0,
         required: true,
         typeOptions: { minValue: 0, numberPrecision: 0 },
-        displayOptions: fields("list"),
+        displayOptions: fields("list", "search", "incidents"),
         description: "Use next_cursor from the previous page",
       },
       {
@@ -513,7 +606,7 @@ export class NmsConnect implements INodeType {
         default: 50,
         description: "Max number of results to return",
         typeOptions: { minValue: 1, maxValue: 100, numberPrecision: 0 },
-        displayOptions: fields("list"),
+        displayOptions: fields("list", "search", "incidents"),
       },
     ],
   };
