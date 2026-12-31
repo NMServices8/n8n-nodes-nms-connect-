@@ -134,36 +134,122 @@ function parsePayload(
   check(parsed, 0);
   return parsed as IDataObject[keyof IDataObject];
 }
-function safeError(e: unknown): string {
-  if (e instanceof NodeOperationError && localErrors.has(e)) return e.message;
-  const x = e as {
-    statusCode?: unknown;
-    httpCode?: unknown;
-    response?: { statusCode?: unknown; status?: unknown };
-  } | null;
+type SafeFailure = {
+  error: string;
+  error_code: string;
+  retryable: boolean;
+  http_status?: number;
+  retry_after_seconds?: number;
+};
+const conflictMessages: Record<string, string> = {
+  idempotency_conflict:
+    "NMS idempotency conflict. The key was already used for different content; reconcile the original request.",
+  version_conflict:
+    "NMS version conflict. Fetch the current operation, reconcile its state and version, then decide whether a new transition is needed.",
+  invalid_transition:
+    "NMS invalid transition. The operation may already be terminal; do not retry the same transition automatically.",
+};
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  if (typeof value === "string" && value.length <= 4096) {
+    try {
+      value = JSON.parse(value);
+    } catch {
+      return undefined;
+    }
+  }
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+function safeError(e: unknown): SafeFailure {
+  if (e instanceof NodeOperationError && localErrors.has(e)) {
+    return { error: e.message, error_code: "invalid_input", retryable: false };
+  }
+  const x = asRecord(e),
+    response = asRecord(x?.response);
   const raw =
-    x?.statusCode ??
-    x?.httpCode ??
-    x?.response?.statusCode ??
-    x?.response?.status;
-  const code =
+    x?.statusCode ?? x?.httpCode ?? response?.statusCode ?? response?.status;
+  const status =
     typeof raw === "number" || typeof raw === "string" ? Number(raw) : 0;
-  switch (code) {
+  const body = asRecord(
+    response?.data ?? response?.body ?? x?.error ?? x?.body,
+  );
+  const candidate = asRecord(body?.error)?.code;
+  const failure = (
+    error: string,
+    error_code: string,
+    retryable: boolean,
+  ): SafeFailure => ({
+    error,
+    error_code,
+    retryable,
+    ...(Number.isInteger(status) && status >= 400 && status <= 599
+      ? { http_status: status }
+      : {}),
+  });
+  switch (status) {
     case 400:
     case 413:
     case 415:
-      return "NMS rejected the request format. Check the input fields and the payload size.";
+      return failure(
+        "NMS rejected the request format. Check the input fields and the payload size.",
+        "invalid_request",
+        false,
+      );
     case 401:
     case 403:
-      return "NMS authentication failed. Check the API key and permissions.";
+      return failure(
+        "NMS authentication failed. Check the API key and permissions.",
+        "authentication_failed",
+        false,
+      );
     case 404:
-      return "NMS event or operation was not found for this account.";
+      return failure(
+        "NMS event or operation was not found for this account.",
+        "not_found",
+        false,
+      );
     case 409:
-      return "NMS conflict. Check the current operation version and reuse idempotency keys only for identical requests.";
-    case 429:
-      return "NMS rate or quota limit reached. Retry later with the original idempotency key.";
+      if (
+        typeof candidate === "string" &&
+        Object.prototype.hasOwnProperty.call(conflictMessages, candidate)
+      )
+        return failure(conflictMessages[candidate], candidate, false);
+      return failure(
+        "NMS conflict. Check the current state and ensure the idempotency key is reused only for identical requests.",
+        "conflict",
+        false,
+      );
+    case 429: {
+      const limit = failure(
+        "NMS rate or quota limit reached. Wait before retrying with the original idempotency key.",
+        "rate_or_quota_limited",
+        true,
+      );
+      const headers = asRecord(response?.headers ?? x?.headers);
+      const wait = headers?.["retry-after"] ?? headers?.["Retry-After"];
+      if (
+        (typeof wait === "string" && /^\d{1,6}$/.test(wait)) ||
+        typeof wait === "number"
+      ) {
+        const seconds = Number(wait);
+        if (Number.isSafeInteger(seconds) && seconds >= 0 && seconds <= 86400)
+          limit.retry_after_seconds = seconds;
+      }
+      return limit;
+    }
     default:
-      return "NMS request failed. Check credentials, quota and service status; retry writes with the original idempotency key.";
+      if (status >= 400 && status < 500 && status !== 408)
+        return failure(
+          "NMS request was rejected. Check configuration before retrying.",
+          "request_rejected",
+          false,
+        );
+      return failure(
+        "NMS request failed. Its outcome may be unknown; retry writes only with the original idempotency key and unchanged data.",
+        "request_outcome_unknown",
+        true,
+      );
   }
 }
 export function requestOptions(
@@ -451,12 +537,15 @@ export class NmsConnect implements INodeType {
           );
         result.push({ json: output as IDataObject, pairedItem: { item: i } });
       } catch (e) {
-        const message = safeError(e);
+        const failure = safeError(e);
         if (this.continueOnFail()) {
-          result.push({ json: { error: message }, pairedItem: { item: i } });
+          result.push({ json: failure, pairedItem: { item: i } });
           continue;
         }
-        throw new NodeOperationError(this.getNode(), message, { itemIndex: i });
+        throw new NodeOperationError(this.getNode(), failure.error, {
+          itemIndex: i,
+          description: failure.error_code,
+        });
       }
     }
     return [result];
